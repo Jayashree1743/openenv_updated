@@ -1,0 +1,3 @@
+[console_scripts]
+grid2op-smoke = grid2op_env.server.grid_environment:smoke_main
+server = grid2op_env.server.app:main
