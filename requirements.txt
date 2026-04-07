@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+grid2op
+numpy
+pandas
+requests
+openai
+python-dotenv
