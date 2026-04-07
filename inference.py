@@ -61,6 +61,7 @@ TASK_SEED_OVERRIDES: dict[TaskId, int] = {
 }
 HF_ROUTER_BASE_URL = "https://router.huggingface.co/v1"
 HF_ROUTER_DEFAULT_MODEL = "openai/gpt-oss-safeguard-20b:groq"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 
 
 @dataclass
@@ -113,14 +114,92 @@ def _default_model_name() -> str:
     return os.environ.get("HF_ROUTER_MODEL", HF_ROUTER_DEFAULT_MODEL)
 
 
-def _build_llm_client() -> OpenAI:
+def _infer_provider_from_base_url(base_url: str | None) -> str | None:
+    if not base_url:
+        return None
+    normalized = base_url.strip().lower()
+    if not normalized:
+        return None
+    host = normalized.split("://", 1)[-1].split("/", 1)[0]
+    host = host.split(":", 1)[0]
+    if host.startswith("api.groq.com"):
+        return "groq"
+    if host.startswith("router.huggingface.co"):
+        return "hf_router"
+    return None
+
+
+def _infer_provider_from_api_key(api_key: str | None) -> str | None:
+    if not api_key:
+        return None
+    if api_key.startswith("gsk_"):
+        return "groq"
+    if api_key.startswith("hf_"):
+        return "hf_router"
+    return None
+
+
+def _validate_provider_compatibility(
+    *,
+    base_url: str | None,
+    api_key: str | None,
+    model: str,
+    source: str,
+) -> None:
+    provider_from_base_url = _infer_provider_from_base_url(base_url)
+    provider_from_key = _infer_provider_from_api_key(api_key)
+
+    if provider_from_key == "groq" and provider_from_base_url != "groq":
+        raise RuntimeError(
+            f"{source}: Groq API key detected (gsk_...) but base URL is not Groq. "
+            f"Set OPENAI_BASE_URL to {GROQ_BASE_URL}."
+        )
+    if provider_from_key == "hf_router" and provider_from_base_url != "hf_router":
+        raise RuntimeError(
+            f"{source}: Hugging Face token detected (hf_...) but base URL is not HF Router. "
+            f"Set base URL to {HF_ROUTER_BASE_URL}."
+        )
+    if provider_from_base_url == "groq" and provider_from_key not in {None, "groq"}:
+        raise RuntimeError(
+            f"{source}: Groq base URL requires a Groq API key (gsk_...)."
+        )
+    if provider_from_base_url == "hf_router" and provider_from_key not in {
+        None,
+        "hf_router",
+    }:
+        raise RuntimeError(
+            f"{source}: HF Router base URL requires a Hugging Face token (hf_...)."
+        )
+    if provider_from_base_url in {"groq", "hf_router"} and not api_key:
+        raise RuntimeError(
+            f"{source}: base URL '{base_url}' requires an API key for model '{model}'."
+        )
+
+
+def _build_llm_client(model: str) -> OpenAI:
     if _use_local_llm_setup():
+        base_url = os.environ.get("OPENAI_BASE_URL")
+        api_key = os.environ.get("OPENAI_API_KEY")
+        _validate_provider_compatibility(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            source="local_setup=true",
+        )
+        if base_url is not None or api_key is not None:
+            return OpenAI(base_url=base_url, api_key=api_key)
         return OpenAI()
     hf_token = os.environ.get("HF_TOKEN")
     if not hf_token:
         raise RuntimeError(
             "HF Router mode requires HF_TOKEN in the environment when local_setup=false."
         )
+    _validate_provider_compatibility(
+        base_url=HF_ROUTER_BASE_URL,
+        api_key=hf_token,
+        model=model,
+        source="local_setup=false",
+    )
     return OpenAI(
         base_url=HF_ROUTER_BASE_URL,
         api_key=hf_token,
@@ -176,7 +255,7 @@ def run_baseline_suite(
         scenario_mode=request_config.scenario_mode,
     )
 
-    client = _build_llm_client()
+    client = _build_llm_client(model=llm_config.model)
     selected_task_ids = list(task_ids) if task_ids is not None else list(TASKS.keys())
     scores: Dict[TaskId, float] = {}
     episode_lengths: Dict[TaskId, int] = {}

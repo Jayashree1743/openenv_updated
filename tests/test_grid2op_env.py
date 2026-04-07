@@ -15,6 +15,7 @@ from grid2op_env.inference import (
     select_final_action,
     SimulationOutcome,
     constrain_redispatch_delta,
+    _validate_provider_compatibility,
 )
 from grid2op_env.graph_analysis import analyze_grid_topology
 from grid2op_env.server.tasks import _cascade_profile, benchmark_tiers_for_task, replay_scenario_raw
@@ -44,6 +45,43 @@ def test_task_resets_and_logs():
             assert env.state.episode_log[-1].task_id == task_id
     finally:
         env.close()
+
+
+def test_validate_provider_compatibility_rejects_groq_key_with_hf_router_url():
+    try:
+        _validate_provider_compatibility(
+            base_url="https://router.huggingface.co/v1",
+            api_key="gsk_test",
+            model="some-model",
+            source="test",
+        )
+    except RuntimeError as err:
+        assert "Groq API key detected" in str(err)
+    else:
+        raise AssertionError("Expected RuntimeError for Groq/HF mismatch")
+
+
+def test_validate_provider_compatibility_rejects_hf_key_with_groq_url():
+    try:
+        _validate_provider_compatibility(
+            base_url="https://api.groq.com/openai/v1",
+            api_key="hf_test",
+            model="some-model",
+            source="test",
+        )
+    except RuntimeError as err:
+        assert "Hugging Face token detected" in str(err)
+    else:
+        raise AssertionError("Expected RuntimeError for HF/Groq mismatch")
+
+
+def test_validate_provider_compatibility_accepts_groq_pair():
+    _validate_provider_compatibility(
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_test",
+        model="llama-3.1-8b-instant",
+        source="test",
+    )
 
 
 def test_state_model_validation():
